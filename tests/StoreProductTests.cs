@@ -1,3 +1,4 @@
+using System.Threading;
 using StoreCliInstaller;
 using Xunit;
 
@@ -44,6 +45,49 @@ public sealed class StoreProductTests
         Assert.Equal(new[] { "EXACT", "WRONG-PUBLISHER", "EDITION" },
             ranked.Select(product => product.ProductId));
         Assert.True(StoreProductMatcher.HasPublisherMatch(ranked[0], new[] { "Funcom" }));
+    }
+
+    [Fact]
+    public void FailureDetails_IncludeBothOutputStreamsOrExitCode()
+    {
+        var detailedFailure = new CliResult(23, "install output", "install error");
+        var emptyFailure = new CliResult(9, string.Empty, string.Empty);
+
+        Assert.Equal("install error" + Environment.NewLine + "install output" +
+            Environment.NewLine + "Exit code: 23.",
+            detailedFailure.GetFailureDetails());
+        Assert.Equal("Exit code: 9.", emptyFailure.GetFailureDetails());
+    }
+
+    [Fact]
+    public void Install_DoesNotLaunchProcessWhenCancellationIsAlreadyRequested()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var processStarted = false;
+
+        Assert.Throws<OperationCanceledException>(() =>
+            new StoreCliClient().Install(
+                "9WZDNCRFHV60",
+                cancellation.Token,
+                () => processStarted = true));
+        Assert.False(processStarted);
+    }
+
+    [Theory]
+    [InlineData("Downloading: 5%", 5)]
+    [InlineData("Downloading: 100%", 100)]
+    [InlineData("Downloading: 101%", -1)]
+    [InlineData("Installing: 50%", -1)]
+    public void TryParseInstallProgress_ParsesOnlyValidDownloadPercentages(string line, int expected)
+    {
+        var parsed = StoreCliClient.TryParseInstallProgress(line, out var percent);
+
+        Assert.Equal(expected >= 0, parsed);
+        if (parsed)
+        {
+            Assert.Equal(expected, percent);
+        }
     }
 
     private static StoreProduct Product(

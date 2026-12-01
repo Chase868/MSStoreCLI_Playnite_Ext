@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,15 +10,34 @@ namespace StoreCliInstaller
     internal sealed class StoreCliClient
     {
         private const int SearchTimeoutMilliseconds = 90000;
+        private static readonly Regex DownloadProgress = new Regex(
+            @"^\s*Downloading:\s*(?<percent>\d{1,3})%\s*$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private readonly bool showCommandWindow;
 
-        public CliResult Search(string gameName)
+        public StoreCliClient(bool showCommandWindow = false)
         {
-            return Run("search " + QuoteArgument(gameName) + " --type games", SearchTimeoutMilliseconds);
+            this.showCommandWindow = showCommandWindow;
         }
 
-        public CliResult GetPublisherProducts(string publisher)
+        public CliResult Search(
+            string gameName,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
-            return Run("publisher " + QuoteArgument(publisher), SearchTimeoutMilliseconds);
+            return Run(
+                "search " + QuoteArgument(gameName) + " --type games",
+                SearchTimeoutMilliseconds,
+                cancellationToken);
+        }
+
+        public CliResult GetPublisherProducts(
+            string publisher,
+            CancellationToken cancellationToken = default(CancellationToken))
+        {
+            return Run(
+                "publisher " + QuoteArgument(publisher),
+                SearchTimeoutMilliseconds,
+                cancellationToken);
         }
 
         public CliResult ShowProduct(string productId)
@@ -25,24 +45,69 @@ namespace StoreCliInstaller
             return Run("show " + QuoteArgument(productId), SearchTimeoutMilliseconds);
         }
 
-        public CliResult Install(string productId)
+        public CliResult Install(
+            string productId,
+            CancellationToken cancellationToken = default(CancellationToken),
+            Action processStarted = null)
         {
-            return Run("install " + QuoteArgument(productId), Timeout.Infinite);
+            return Run(
+                "install " + QuoteArgument(productId),
+                Timeout.Infinite,
+                cancellationToken,
+                null,
+                showCommandWindow,
+                processStarted);
         }
 
-        private static CliResult Run(string arguments, int timeoutMilliseconds)
+        public CliResult Install(
+            string productId,
+            Action<int> progressChanged,
+            CancellationToken cancellationToken = default(CancellationToken),
+            Action processStarted = null)
         {
+            return Run(
+                "install " + QuoteArgument(productId),
+                Timeout.Infinite,
+                cancellationToken,
+                showCommandWindow ? null : progressChanged,
+                showCommandWindow,
+                processStarted);
+        }
+
+        internal static bool TryParseInstallProgress(string line, out int percent)
+        {
+            percent = 0;
+            var match = DownloadProgress.Match(line ?? string.Empty);
+            return match.Success &&
+                int.TryParse(match.Groups["percent"].Value, out percent) &&
+                percent >= 0 &&
+                percent <= 100;
+        }
+
+        private static CliResult Run(
+            string arguments,
+            int timeoutMilliseconds,
+            CancellationToken cancellationToken = default(CancellationToken),
+            Action<int> progressChanged = null,
+            bool showCommandWindow = false,
+            Action processStarted = null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             var startInfo = new ProcessStartInfo
             {
                 FileName = "store.exe",
                 Arguments = arguments,
                 UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = new UTF8Encoding(false),
-                StandardErrorEncoding = new UTF8Encoding(false)
+                CreateNoWindow = !showCommandWindow,
+                RedirectStandardOutput = !showCommandWindow,
+                RedirectStandardError = !showCommandWindow
             };
+
+            if (!showCommandWindow)
+            {
+                startInfo.StandardOutputEncoding = new UTF8Encoding(false);
+                startInfo.StandardErrorEncoding = new UTF8Encoding(false);
+            }
 
             using (var process = Process.Start(startInfo))
             {
@@ -51,30 +116,76 @@ namespace StoreCliInstaller
                     throw new InvalidOperationException("Windows did not start store.exe.");
                 }
 
-                var outputTask = process.StandardOutput.ReadToEndAsync();
-                var errorTask = process.StandardError.ReadToEndAsync();
+                processStarted?.Invoke();
 
-                if (timeoutMilliseconds == Timeout.Infinite)
-                {
-                    process.WaitForExit();
-                }
-                else if (!process.WaitForExit(timeoutMilliseconds))
-                {
-                    try
-                    {
-                        process.Kill();
-                    }
-                    catch (InvalidOperationException) when (process.HasExited)
-                    {
-                    }
+                var output = new StringBuilder();
+                var error = new StringBuilder();
+                var outputTask = showCommandWindow
+                    ? Task.CompletedTask
+                    : ReadOutputAsync(process.StandardOutput, output, progressChanged);
+                var errorTask = showCommandWindow
+                    ? Task.CompletedTask
+                    : ReadOutputAsync(process.StandardError, error, progressChanged);
 
-                    process.WaitForExit();
-                    Task.WaitAll(outputTask, errorTask);
-                    throw new TimeoutException("The Store CLI did not respond before the search timeout.");
+                using (cancellationToken.Register(() => TryKill(process)))
+                {
+                    if (timeoutMilliseconds == Timeout.Infinite)
+                    {
+                        process.WaitForExit();
+                    }
+                    else if (!process.WaitForExit(timeoutMilliseconds))
+                    {
+                        TryKill(process);
+                        process.WaitForExit();
+                        Task.WaitAll(outputTask, errorTask);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        throw new TimeoutException("The Store CLI did not respond before the search timeout.");
+                    }
                 }
 
                 Task.WaitAll(outputTask, errorTask);
-                return new CliResult(process.ExitCode, outputTask.Result, errorTask.Result);
+                cancellationToken.ThrowIfCancellationRequested();
+                return new CliResult(process.ExitCode, output.ToString(), error.ToString());
+            }
+        }
+
+        private static void TryKill(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                }
+            }
+            catch (InvalidOperationException) when (process.HasExited)
+            {
+            }
+        }
+
+        private static async Task ReadOutputAsync(
+            System.IO.StreamReader reader,
+            StringBuilder output,
+            Action<int> progressChanged)
+        {
+            while (true)
+            {
+                var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                if (line == null)
+                {
+                    return;
+                }
+
+                if (output.Length > 0)
+                {
+                    output.AppendLine();
+                }
+
+                output.Append(line);
+                if (TryParseInstallProgress(line, out var percent))
+                {
+                    progressChanged?.Invoke(percent);
+                }
             }
         }
 
@@ -125,6 +236,23 @@ namespace StoreCliInstaller
             ExitCode = exitCode;
             Output = output ?? string.Empty;
             Error = error ?? string.Empty;
+        }
+
+        public string GetFailureDetails()
+        {
+            var error = Error.Trim();
+            var output = Output.Trim();
+            if (string.IsNullOrEmpty(error) && string.IsNullOrEmpty(output))
+            {
+                return $"Exit code: {ExitCode}.";
+            }
+
+            var message = string.IsNullOrEmpty(error)
+                ? output
+                : string.IsNullOrEmpty(output)
+                    ? error
+                    : error + Environment.NewLine + output;
+            return message + Environment.NewLine + $"Exit code: {ExitCode}.";
         }
     }
 }

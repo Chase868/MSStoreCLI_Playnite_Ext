@@ -1,0 +1,17 @@
+<UserControl x:Class="StoreCliInstaller.StoreCliInstallerSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="10">
+        <CheckBox Content="Show the direct Store CLI install command in the game's right-click menu"
+                  IsChecked="{Binding Settings.ShowDirectInstallMenuItem}"
+                  Margin="0,0,0,10" />
+        <CheckBox Content="Show a progress dialog while the Store CLI installs a game"
+                  IsChecked="{Binding Settings.ShowInstallProgressDialog}"
+                  Margin="0,0,0,6" />
+        <CheckBox Content="Show the Store CLI install command window (debug)"
+                  IsChecked="{Binding Settings.ShowCommandWindow}"
+                  Margin="0,0,0,6" />
+        <TextBlock Text="The progress dialog shows download percentages reported by the Store CLI. Other phases, or debug-console mode, may show an indeterminate indicator."
+                   TextWrapping="Wrap" />
+    </StackPanel>
+</UserControl>

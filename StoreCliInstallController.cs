@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,31 +17,109 @@ namespace StoreCliInstaller
     internal sealed class StoreCliInstallController : InstallController
     {
         private static readonly ILogger Logger = LogManager.GetLogger();
+        private static readonly ConcurrentDictionary<Guid, StoreCliInstallController> RunningInstalls =
+            new ConcurrentDictionary<Guid, StoreCliInstallController>();
         private readonly IPlayniteAPI playniteApi;
+        private readonly StoreCliInstallerSettings settings;
+        private readonly CancellationTokenSource installCancellation = new CancellationTokenSource();
         private int installStarted;
+        private int storeInstallCommandRunning;
+        private int storeCancellationRequested;
 
-        public StoreCliInstallController(Game game, IPlayniteAPI api) : base(game)
+        public StoreCliInstallController(
+            Game game,
+            IPlayniteAPI api,
+            StoreCliInstallerSettings settings) : base(game)
         {
             playniteApi = api;
+            this.settings = settings;
             Name = "Install using Microsoft Store CLI";
         }
 
         public override void Install(InstallActionArgs args)
         {
-            if (Interlocked.Exchange(ref installStarted, 1) != 0)
+            StartInstallation(false);
+        }
+
+        public void InstallDirect()
+        {
+            StartInstallation(true);
+        }
+
+        public override void Dispose()
+        {
+            if (IsStoreInstallCommandActive && !IsApplicationClosing())
+            {
+                Interlocked.Exchange(ref storeCancellationRequested, 1);
+            }
+
+            installCancellation.Cancel();
+            base.Dispose();
+        }
+
+        public static bool IsRunning(Guid gameId)
+        {
+            return RunningInstalls.ContainsKey(gameId);
+        }
+
+        public static bool IsStoreInstallCommandRunning(Guid gameId)
+        {
+            return RunningInstalls.TryGetValue(gameId, out var controller) &&
+                controller.IsStoreInstallCommandActive;
+        }
+
+        public static bool CancelInstallation(Guid gameId)
+        {
+            if (!RunningInstalls.TryGetValue(gameId, out var controller))
+            {
+                return false;
+            }
+
+            if (controller.IsStoreInstallCommandActive)
+            {
+                Interlocked.Exchange(ref controller.storeCancellationRequested, 1);
+                controller.installCancellation.Cancel();
+                return true;
+            }
+
+            controller.installCancellation.Cancel();
+            return true;
+        }
+
+        private bool IsStoreInstallCommandActive =>
+            Interlocked.CompareExchange(ref storeInstallCommandRunning, 0, 0) != 0;
+
+        private void StartInstallation(bool directInstall)
+        {
+            if (Interlocked.Exchange(ref installStarted, 1) != 0 ||
+                !RunningInstalls.TryAdd(Game.Id, this))
             {
                 return;
             }
 
-            Task.Run(InstallFromStore);
+            Task.Run(() =>
+            {
+                try
+                {
+                    InstallFromStore(directInstall);
+                }
+                finally
+                {
+                    RunningInstalls.TryRemove(Game.Id, out _);
+                }
+            });
         }
 
-        private void InstallFromStore()
+        private void InstallFromStore(bool directInstall)
         {
             try
             {
-                var product = ResolveProduct();
-                var installResult = new StoreCliClient().Install(product.ProductId);
+                var cli = new StoreCliClient(settings.ShowCommandWindow);
+                var product = ResolveProduct(cli);
+                var installResult = settings.ShowInstallProgressDialog
+                    ? InstallWithProgressDialog(product, cli)
+                    : RunStoreInstallCommand(processStarted =>
+                        cli.Install(product.ProductId, installCancellation.Token, processStarted));
                 if (installResult.ExitCode != 0)
                 {
                     throw new StoreCliException(
@@ -46,24 +127,158 @@ namespace StoreCliInstaller
                         installResult);
                 }
 
-                InvokeOnInstalled(new GameInstalledEventArgs());
+                if (directInstall)
+                {
+                    MarkGameInstalled();
+                }
+                else
+                {
+                    InvokeOnInstalled(new GameInstalledEventArgs());
+                }
             }
             catch (OperationCanceledException)
             {
-                InvokeOnInstallationCancelled(new GameInstallationCancelledEventArgs());
+                if (Interlocked.Exchange(ref storeCancellationRequested, 0) != 0)
+                {
+                    OpenStoreDownloadsForCancellation();
+                }
+
+                if (!directInstall)
+                {
+                    InvokeOnInstallationCancelled(new GameInstallationCancelledEventArgs());
+                }
             }
             catch (Exception exception)
             {
                 Logger.Error(exception, $"Store CLI installation failed for {Game.Name}.");
-                InvokeOnInstallationCancelled(new GameInstallationCancelledEventArgs());
+                if (!directInstall)
+                {
+                    InvokeOnInstallationCancelled(new GameInstallationCancelledEventArgs());
+                }
+
                 ShowError(exception.Message);
             }
         }
 
-        private StoreProduct ResolveProduct()
+        private CliResult InstallWithProgressDialog(StoreProduct product, StoreCliClient cli)
         {
-            var cli = new StoreCliClient();
-            var searchResult = cli.Search(Game.Name);
+            CliResult installResult = null;
+            var progressText = $"Installing {Game.Name} using Microsoft Store CLI...";
+            var progressResult = OnUiThread(() =>
+                playniteApi.Dialogs.ActivateGlobalProgress(
+                    progressArgs =>
+                    {
+                        progressArgs.IsIndeterminate = true;
+                        progressArgs.Text = progressText;
+                        progressArgs.ProgressMaxValue = 100;
+                        using (progressArgs.CancelToken.Register(() =>
+                        {
+                            if (IsStoreInstallCommandActive)
+                            {
+                                Interlocked.Exchange(ref storeCancellationRequested, 1);
+                            }
+                        }))
+                        using (var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                            installCancellation.Token,
+                            progressArgs.CancelToken))
+                        {
+                            installResult = RunStoreInstallCommand(processStarted =>
+                                cli.Install(product.ProductId, percent =>
+                                {
+                                    progressArgs.CurrentProgressValue = percent;
+                                    progressArgs.IsIndeterminate = false;
+                                    progressArgs.Text = $"Downloading {Game.Name}: {percent}%";
+                                }, linkedCancellation.Token, processStarted));
+                        }
+                    },
+                    new GlobalProgressOptions(progressText, true)
+                    {
+                        IsIndeterminate = true
+                    }));
+
+            if (progressResult.Canceled)
+            {
+                throw new OperationCanceledException();
+            }
+
+            if (progressResult.Error != null)
+            {
+                ExceptionDispatchInfo.Capture(progressResult.Error).Throw();
+            }
+
+            return installResult ?? throw new InvalidOperationException(
+                "The Store CLI installation did not return a result.");
+        }
+
+        private CliResult RunStoreInstallCommand(Func<Action, CliResult> install)
+        {
+            try
+            {
+                return install(() => Interlocked.Exchange(ref storeInstallCommandRunning, 1));
+            }
+            finally
+            {
+                Interlocked.Exchange(ref storeInstallCommandRunning, 0);
+            }
+        }
+
+        private void OpenStoreDownloadsForCancellation()
+        {
+            if (IsApplicationClosing())
+            {
+                return;
+            }
+
+            OnUiThread(() => playniteApi.Dialogs.ShowMessage(
+                $"Playnite cannot cancel the Microsoft Store install directly. Click OK to open Downloads and updates, then find {Game.Name} and choose Cancel there. Closing store.exe by itself does not cancel the Store installation.",
+                "Cancel Microsoft Store installation"));
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "ms-windows-store://downloadsandupdates",
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception exception) when (
+                exception is Win32Exception || exception is InvalidOperationException)
+            {
+                Logger.Error(exception, "Could not open Microsoft Store Downloads and updates.");
+                ShowError(
+                    $"The Microsoft Store installation may still be running. Open Microsoft Store > Downloads and updates and cancel {Game.Name} there.");
+                return;
+            }
+        }
+
+        private static bool IsApplicationClosing()
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            return dispatcher == null ||
+                dispatcher.HasShutdownStarted ||
+                dispatcher.HasShutdownFinished;
+        }
+
+        private void MarkGameInstalled()
+        {
+            OnUiThread(() =>
+            {
+                var databaseGame = playniteApi.Database.Games.Get(Game.Id);
+                if (databaseGame == null)
+                {
+                    throw new InvalidOperationException(
+                        $"Playnite could not find {Game.Name} in its game database after installation.");
+                }
+
+                databaseGame.IsInstalled = true;
+                playniteApi.Database.Games.Update(databaseGame);
+                return true;
+            });
+        }
+
+        private StoreProduct ResolveProduct(StoreCliClient cli)
+        {
+            var searchResult = cli.Search(Game.Name, installCancellation.Token);
             EnsureSuccess(searchResult, "search");
 
             var publishers = GetGamePublishers();
@@ -77,7 +292,7 @@ namespace StoreCliInstaller
                 var publisherErrors = new List<string>();
                 foreach (var publisher in publishers.Take(3))
                 {
-                    var publisherResult = cli.GetPublisherProducts(publisher);
+                    var publisherResult = cli.GetPublisherProducts(publisher, installCancellation.Token);
                     if (publisherResult.ExitCode == 0)
                     {
                         products.AddRange(StoreProductTableParser.Parse(publisherResult.Output));
@@ -85,7 +300,7 @@ namespace StoreCliInstaller
                     else
                     {
                         publisherErrors.Add(
-                            $"{publisher}: {GetFailureDetails(publisherResult)}");
+                            $"{publisher}: {publisherResult.GetFailureDetails()}");
                     }
                 }
 
@@ -185,18 +400,9 @@ namespace StoreCliInstaller
             if (result.ExitCode != 0)
             {
                 throw new StoreCliException(
-                    $"Store CLI {operation} failed. {GetFailureDetails(result)}",
+                    $"Store CLI {operation} failed.",
                     result);
             }
-        }
-
-        private static string GetFailureDetails(CliResult result)
-        {
-            var details = string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error;
-            details = details?.Trim();
-            return string.IsNullOrEmpty(details)
-                ? $"Exit code: {result.ExitCode}."
-                : details;
         }
 
         private void ShowError(string message)
@@ -234,8 +440,7 @@ namespace StoreCliInstaller
 
         private static string FormatMessage(string message, CliResult result)
         {
-            var details = string.IsNullOrWhiteSpace(result?.Error) ? result?.Output : result.Error;
-            details = details?.Trim();
+            var details = result?.GetFailureDetails();
             if (string.IsNullOrEmpty(details))
             {
                 return message;
