@@ -1,7 +1,0 @@
-Id: MicrosoftStoreCliInstaller_3D9951BB9B1C4E4C8A7B2D3174D4B222
-Name: Microsoft Store CLI Installer
-Author: Community
-Version: 0.1
-Module: StoreCliInstaller.dll
-Type: GenericPlugin
-ShortDescription: Adds Microsoft Store CLI installation as an option for Xbox library games.
