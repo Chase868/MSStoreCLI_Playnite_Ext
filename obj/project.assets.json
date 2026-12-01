@@ -1,0 +1,104 @@
+{
+  "version": 4,
+  "targets": {
+    "net462": {
+      "PlayniteSDK/6.19.0": {
+        "type": "package",
+        "compile": {
+          "lib/net462/Playnite.SDK.dll": {
+            "related": ".xml"
+          }
+        },
+        "runtime": {
+          "lib/net462/Playnite.SDK.dll": {
+            "related": ".xml"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "PlayniteSDK/6.19.0": {
+      "sha512": "kvj9mEzACjCO4A2m7aPTQtj/xCcPKsaH5GJFifdwHZKLcv7urF1PExqTPnnNBdMqpIDeAfCx0RocrHy4i1/DiA==",
+      "type": "package",
+      "path": "playnitesdk/6.19.0",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "images/applogo.png",
+        "lib/net462/Playnite.SDK.dll",
+        "lib/net462/Playnite.SDK.xml",
+        "playnitesdk.6.19.0.nupkg.sha512",
+        "playnitesdk.nuspec",
+        "readme.md"
+      ]
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net462": [
+      "PlayniteSDK >= 6.19.0"
+    ]
+  },
+  "packageFolders": {
+    "C:\\Users\\Chase\\.nuget\\packages\\": {},
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages": {}
+  },
+  "project": {
+    "version": "1.0.0",
+    "restore": {
+      "projectUniqueName": "C:\\Users\\Chase\\Documents\\store-install\\StoreCliInstaller.csproj",
+      "projectName": "StoreCliInstaller",
+      "projectPath": "C:\\Users\\Chase\\Documents\\store-install\\StoreCliInstaller.csproj",
+      "packagesPath": "C:\\Users\\Chase\\.nuget\\packages\\",
+      "outputPath": "C:\\Users\\Chase\\Documents\\store-install\\obj\\",
+      "projectStyle": "PackageReference",
+      "fallbackFolders": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
+      ],
+      "configFilePaths": [
+        "C:\\Users\\Chase\\AppData\\Roaming\\NuGet\\NuGet.Config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+      ],
+      "originalTargetFrameworks": [
+        "net462"
+      ],
+      "sources": {
+        "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+        "C:\\Program Files\\dotnet\\library-packs": {},
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "net462": {
+          "framework": "net462",
+          "targetAlias": "net462",
+          "projectReferences": {}
+        }
+      },
+      "warningProperties": {
+        "warnAsError": [
+          "NU1605"
+        ]
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "direct"
+      },
+      "SdkAnalysisLevel": "10.0.400"
+    },
+    "frameworks": {
+      "net462": {
+        "framework": "net462",
+        "targetAlias": "net462",
+        "dependencies": {
+          "PlayniteSDK": {
+            "target": "Package",
+            "version": "[6.19.0, )"
+          }
+        },
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.400\\RuntimeIdentifierGraph.json"
+      }
+    }
+  }
+}

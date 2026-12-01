@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "9HAziHCTJtY=",
+  "success": true,
+  "projectFilePath": "C:\\Users\\Chase\\Documents\\store-install\\StoreCliInstaller.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\Chase\\.nuget\\packages\\playnitesdk\\6.19.0\\playnitesdk.6.19.0.nupkg.sha512"
+  ],
+  "logs": []
+}
