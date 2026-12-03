@@ -3,8 +3,10 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
+using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -127,14 +129,21 @@ namespace StoreCliInstaller
                         installResult);
                 }
 
-                if (directInstall)
+                var installInfo = GetInstalledAppInfo();
+                if (!directInstall)
                 {
-                    MarkGameInstalled();
+                    var installData = installInfo?.InstallDirectory == null
+                        ? null
+                        : new GameInstallationData
+                        {
+                            InstallDirectory = installInfo.InstallDirectory
+                        };
+                    InvokeOnInstalled(installData == null
+                        ? new GameInstalledEventArgs()
+                        : new GameInstalledEventArgs(installData));
                 }
-                else
-                {
-                    InvokeOnInstalled(new GameInstalledEventArgs());
-                }
+
+                MarkGameInstalled(installInfo);
             }
             catch (OperationCanceledException)
             {
@@ -259,7 +268,47 @@ namespace StoreCliInstaller
                 dispatcher.HasShutdownFinished;
         }
 
-        private void MarkGameInstalled()
+        private StoreAppInstallInfo GetInstalledAppInfo()
+        {
+            string installDirectory;
+            try
+            {
+                installDirectory = StoreAppInstallInfoLocator.FindInstallDirectory(Game.GameId);
+            }
+            catch (Exception exception) when (
+                exception is Win32Exception ||
+                exception is IOException ||
+                exception is InvalidOperationException ||
+                exception is TimeoutException)
+            {
+                Logger.Error(exception, $"Could not locate the installed Store package for {Game.Name}.");
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(installDirectory))
+            {
+                Logger.Warn($"Could not find an installed Store package matching {Game.GameId} for {Game.Name}.");
+                return null;
+            }
+
+            ulong? installSize = null;
+            try
+            {
+                installSize = StoreAppInstallInfoLocator.CalculateInstallSize(installDirectory);
+            }
+            catch (Exception exception) when (
+                exception is IOException ||
+                exception is UnauthorizedAccessException ||
+                exception is SecurityException ||
+                exception is OverflowException)
+            {
+                Logger.Error(exception, $"Could not measure the install size for {Game.Name}.");
+            }
+
+            return new StoreAppInstallInfo(installDirectory, installSize);
+        }
+
+        private void MarkGameInstalled(StoreAppInstallInfo installInfo)
         {
             OnUiThread(() =>
             {
@@ -271,6 +320,16 @@ namespace StoreCliInstaller
                 }
 
                 databaseGame.IsInstalled = true;
+                if (installInfo != null)
+                {
+                    databaseGame.InstallDirectory = installInfo.InstallDirectory;
+                    if (installInfo.InstallSize.HasValue)
+                    {
+                        databaseGame.InstallSize = installInfo.InstallSize.Value;
+                        databaseGame.LastSizeScanDate = DateTime.Now;
+                    }
+                }
+
                 playniteApi.Database.Games.Update(databaseGame);
                 return true;
             });

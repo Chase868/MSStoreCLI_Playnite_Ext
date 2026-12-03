@@ -1,3 +1,4 @@
+using System.IO;
 using System.Threading;
 using StoreCliInstaller;
 using Xunit;
@@ -72,6 +73,35 @@ public sealed class StoreProductTests
                 cancellation.Token,
                 () => processStarted = true));
         Assert.False(processStarted);
+    }
+
+    [Theory]
+    [InlineData("Embark.arc-raiders_kd876xf6dde24", "Embark.arc-raiders")]
+    [InlineData("Vendor.Game_Name_1234567890", "Vendor.Game_Name")]
+    [InlineData("invalid-family", null)]
+    [InlineData("Vendor.Game_1234;Write-Output bad", null)]
+    public void GetPackageName_ParsesValidPackageFamilyNames(string packageFamilyName, string expected)
+    {
+        Assert.Equal(expected, StoreAppInstallInfoLocator.GetPackageName(packageFamilyName));
+    }
+
+    [Fact]
+    public void CalculateInstallSize_IncludesFilesInSubdirectories()
+    {
+        var installDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(installDirectory, "nested"));
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(installDirectory, "root.bin"), new byte[3]);
+            File.WriteAllBytes(Path.Combine(installDirectory, "nested", "game.bin"), new byte[5]);
+
+            Assert.Equal(8UL, StoreAppInstallInfoLocator.CalculateInstallSize(installDirectory));
+        }
+        finally
+        {
+            Directory.Delete(installDirectory, true);
+        }
     }
 
     [Theory]

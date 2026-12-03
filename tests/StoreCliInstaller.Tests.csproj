@@ -20,5 +20,6 @@
     <Compile Include="..\StoreProductMatcher.cs" Link="StoreProductMatcher.cs" />
     <Compile Include="..\StoreProductTableParser.cs" Link="StoreProductTableParser.cs" />
     <Compile Include="..\StoreCliClient.cs" Link="StoreCliClient.cs" />
+    <Compile Include="..\StoreAppInstallInfo.cs" Link="StoreAppInstallInfo.cs" />
   </ItemGroup>
 </Project>

@@ -4,7 +4,7 @@ This generic Playnite plugin adds **Install using Microsoft Store CLI** as an in
 
 The plugin searches with `store search "<game name>" --type games`, uses the Xbox-imported publisher metadata to rank results, and filters Store add-ons out of automatic matching. If there is not one clear title-and-publisher match, it asks for a Product ID from the candidate list. It then runs `store install <product-id>`.
 
-The CLI must be available as `store.exe` for the same Windows account running Playnite. Search and publisher lookups have a 90-second timeout. Nonzero exit codes and process errors are reported in Playnite; a successful CLI exit marks the game installed.
+The CLI must be available as `store.exe` for the same Windows account running Playnite. Search and publisher lookups have a 90-second timeout. Nonzero exit codes and process errors are reported in Playnite; a successful CLI exit marks the game installed. After installation, the add-on uses the Xbox game's package-family ID to find its registered Windows app package, sets Playnite's install directory, and measures the package folder size. If Windows does not expose a matching package or the folder cannot be scanned, the install still succeeds and the lookup failure is logged.
 
 The regular Playnite **Install** action remains available and keeps Playnite's action chooser. The add-on can also provide **Install using Microsoft Store CLI** directly in the game's right-click menu, bypassing that chooser. Product selection may still be requested if the Store match is ambiguous.
 
