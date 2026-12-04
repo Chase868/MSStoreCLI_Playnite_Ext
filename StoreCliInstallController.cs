@@ -10,6 +10,8 @@ using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using Playnite.SDK;
 using Playnite.SDK.Models;
 using Playnite.SDK.Plugins;
@@ -416,24 +418,13 @@ namespace StoreCliInstaller
             List<StoreProduct> exactMatches)
         {
             var preferred = exactMatches.FirstOrDefault() ?? candidates[0];
-            var lines = candidates.Select(product =>
-                $"{product.Name} | {product.ProductId} | {product.Publisher} | {product.Price}");
-
-            var prompt =
-                $"Choose the Store listing for {Game.Name} by entering its Product ID. " +
-                "Only choose the base game, not an add-on." +
-                Environment.NewLine + Environment.NewLine +
-                string.Join(Environment.NewLine, lines);
-
-            var result = OnUiThread(() =>
-                playniteApi.Dialogs.SelectString(prompt, "Select Microsoft Store product", preferred.ProductId));
-
-            if (!result.Result)
+            var enteredId = OnUiThread(() => ShowProductSelectionDialog(candidates, preferred.ProductId));
+            if (enteredId == null)
             {
                 throw new OperationCanceledException();
             }
 
-            var enteredId = result.SelectedString?.Trim();
+            enteredId = enteredId.Trim();
             var selected = candidates.FirstOrDefault(product =>
                 product.ProductId.Equals(enteredId, StringComparison.OrdinalIgnoreCase));
             if (selected == null)
@@ -443,6 +434,111 @@ namespace StoreCliInstaller
             }
 
             return selected;
+        }
+
+        private string ShowProductSelectionDialog(List<StoreProduct> candidates, string preferredProductId)
+        {
+            var nameWidth = Math.Min(45, candidates.Max(product => product.Name.Length));
+            var candidateText = string.Join(
+                Environment.NewLine,
+                candidates.Select(product =>
+                    $"{product.Name.PadRight(nameWidth)}  {product.ProductId}  {product.Publisher}  {product.Price}"));
+
+            var window = playniteApi.Dialogs.CreateWindow(new WindowCreationOptions
+            {
+                ShowMinimizeButton = false,
+                ShowMaximizeButton = false
+            });
+            window.Title = "Select Microsoft Store product";
+            window.Width = 800;
+            window.Height = 500;
+            window.MinWidth = 640;
+            window.MinHeight = 360;
+            window.Owner = playniteApi.Dialogs.GetCurrentAppWindow();
+            window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+            var layout = new Grid
+            {
+                Margin = new Thickness(16)
+            };
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var instructions = new TextBlock
+            {
+                Text = $"Choose the Microsoft Store listing for {Game.Name}. Select and copy the Product ID if needed. Only choose the base game, not an add-on.",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            Grid.SetRow(instructions, 0);
+            layout.Children.Add(instructions);
+
+            var candidatesBox = new TextBox
+            {
+                Text = candidateText,
+                IsReadOnly = true,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontFamily = new FontFamily("Consolas"),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            Grid.SetRow(candidatesBox, 1);
+            layout.Children.Add(candidatesBox);
+
+            var productIdLabel = new TextBlock
+            {
+                Text = "Product ID:",
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            Grid.SetRow(productIdLabel, 2);
+            layout.Children.Add(productIdLabel);
+
+            var productIdBox = new TextBox
+            {
+                Text = preferredProductId,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid.SetRow(productIdBox, 3);
+            layout.Children.Add(productIdBox);
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var confirmButton = new Button
+            {
+                Content = "Install",
+                IsDefault = true,
+                MinWidth = 80,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            confirmButton.Click += (_, _) => window.DialogResult = true;
+            buttons.Children.Add(confirmButton);
+
+            var cancelButton = new Button
+            {
+                Content = "Cancel",
+                IsCancel = true,
+                MinWidth = 80
+            };
+            buttons.Children.Add(cancelButton);
+            Grid.SetRow(buttons, 4);
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.Children.Add(buttons);
+
+            window.Content = layout;
+            window.Loaded += (_, _) =>
+            {
+                productIdBox.Focus();
+                productIdBox.SelectAll();
+            };
+
+            return window.ShowDialog() == true ? productIdBox.Text : null;
         }
 
         private List<string> GetGamePublishers()
